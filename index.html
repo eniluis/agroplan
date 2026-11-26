@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#1b5e20" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <meta name="apple-mobile-web-app-title" content="AgroPlan" />
+    <title>AgroPlan - Planeación y Supervisión Agrícola</title>
+    <link rel="manifest" href="manifest.json" />
+    <link rel="stylesheet" href="css/styles.css" />
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  </head>
+
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>🌱 AgroPlan</h1>
+        <small id="user-badge">Productos Agrícolas Matanuzka</small>
+      </div>
+      <div class="status-group">
+        <button
+          id="btn-install"
+          class="btn-small btn-install"
+          style="display: none"
+        >
+          📲 Instalar
+        </button>
+        <span id="net-status" class="badge online">En línea</span>
+        <button id="btn-sync" class="btn-small" style="display: none">
+          Sincronizar (0)
+        </button>
+        <button id="btn-logout" class="btn-small btn-logout">Salir</button>
+      </div>
+    </header>
+
+    <!-- LOGIN CON PIN (Misma tabla usuarios_roles) -->
+    <section id="login-screen" class="card">
+      <h2>Acceso a Campo</h2>
+      <p>Ingresa tu PIN de usuario (mismo de AgroFleet QR):</p>
+      <input
+        type="password"
+        id="pin-input"
+        maxlength="6"
+        placeholder="****"
+        inputmode="numeric"
+      />
+      <button id="btn-login" class="btn-primary">Entrar a AgroPlan</button>
+    </section>
+
+    <!-- APP PRINCIPAL -->
+    <main id="app-screen" style="display: none">
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="tab-inge">📋 Inge</button>
+        <button class="tab-btn" data-tab="tab-programar">📅 Programar</button>
+        <button class="tab-btn" data-tab="tab-flota">🚜 Flota</button>
+        <button class="tab-btn" data-tab="tab-catalogos">🗂️ Tablas</button>
+      </nav>
+
+      <div class="filter-bar">
+        <select id="select-rancho-filter">
+          <option value="TODOS">Todos los Ranchos</option>
+        </select>
+      </div>
+
+      <!-- PESTAÑA 1: SUPERVISIÓN TÉCNICA DEL INGE -->
+      <section id="tab-inge" class="tab-content active">
+        <div id="lista-ot-inge" class="cards-container"></div>
+      </section>
+
+      <!-- PESTAÑA 2: PROGRAMACIÓN RÁPIDA DE ÓRDENES DE TRABAJO -->
+      <section id="tab-programar" class="tab-content" style="display: none">
+        <div class="card">
+          <h3>Nueva Orden de Trabajo (OT)</h3>
+
+          <label>1. Rancho y Tabla (Cultivo Activo)</label>
+          <select id="ot-ciclo"></select>
+
+          <label>2. Manejo / Labor Agronómica</label>
+          <select id="ot-manejo"></select>
+
+          <div class="grid-2">
+            <div>
+              <label>3. Fecha Programada</label>
+              <input type="date" id="ot-fecha" />
+            </div>
+            <div>
+              <label>Operador Responsable</label>
+              <select id="ot-operador"></select>
+            </div>
+          </div>
+
+          <label>4. Tractor / Autopropulsada Asignada</label>
+          <select id="ot-tractor"></select>
+
+          <label>Implemento (Opcional)</label>
+          <select id="ot-implemento">
+            <option value="">-- Ninguno / Autopropulsada --</option>
+          </select>
+
+          <button id="btn-crear-ot" class="btn-primary">
+            ✅ Programar Orden de Trabajo
+          </button>
+        </div>
+      </section>
+
+      <!-- PESTAÑA 3: UBICACIÓN REAL DE FLOTA -->
+      <section id="tab-flota" class="tab-content" style="display: none">
+        <div id="lista-flota" class="cards-container"></div>
+      </section>
+
+      <!-- PESTAÑA 4: PANEL VISUAL DE TABLAS E IMPLEMENTOS -->
+      <section id="tab-catalogos" class="tab-content" style="display: none">
+        <div class="action-bar">
+          <button id="btn-abrir-modal-tabla" class="btn-primary">
+            + Nueva Tabla
+          </button>
+          <button id="btn-abrir-modal-imp" class="btn-secondary">
+            + Implemento
+          </button>
+        </div>
+        <div id="lista-tablas-visual" class="cards-container"></div>
+      </section>
+    </main>
+
+    <!-- MODAL RÁPIDO: NUEVA TABLA -->
+    <div id="modal-nueva-tabla" class="modal" style="display: none">
+      <div class="modal-content">
+        <h3>Dar de Alta Tabla / Lote</h3>
+        <label>Rancho</label>
+        <select id="cat-tabla-rancho"></select>
+        <label>Nombre de Tabla (ej. Tabla 4)</label>
+        <input type="text" id="cat-tabla-nombre" placeholder="Tabla 4" />
+        <label>Hectáreas</label>
+        <input type="number" id="cat-tabla-ha" step="0.1" placeholder="25.5" />
+        <label>Sistema de Riego</label>
+        <select id="cat-tabla-riego">
+          <option value="Cintilla">Cintilla</option>
+          <option value="Aspersión">Aspersión</option>
+          <option value="Rodado">Rodado</option>
+          <option value="Temporal">Temporal</option>
+        </select>
+        <div class="modal-actions">
+          <button id="btn-guardar-tabla" class="btn-primary">
+            Guardar Tabla
+          </button>
+          <button class="btn-secondary cerrar-modales">Cancelar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL RÁPIDO: EDITAR CULTIVO O HECTÁREAS DE TABLA -->
+    <div id="modal-editar-tabla" class="modal" style="display: none">
+      <div class="modal-content">
+        <h3 id="edit-tabla-titulo">Editar Tabla</h3>
+        <input type="hidden" id="edit-tabla-id" />
+        <label>Cultivo Activo</label>
+        <select id="edit-tabla-cultivo">
+          <option value="Alfalfa">Alfalfa</option>
+          <option value="Maíz Forrajero">Maíz Forrajero</option>
+          <option value="Triticale">Triticale</option>
+          <option value="Avena y Triticale">Avena y Triticale</option>
+          <option value="Barbecho / Sin Sembrar">Barbecho / Sin Sembrar</option>
+          <option value="Barbecho / Instalación Cintilla">
+            Barbecho / Instalación Cintilla
+          </option>
+        </select>
+        <label>Hectáreas</label>
+        <input type="number" id="edit-tabla-ha" step="0.1" />
+        <label>Sistema de Riego</label>
+        <select id="edit-tabla-riego">
+          <option value="Cintilla">Cintilla</option>
+          <option value="Aspersión">Aspersión</option>
+          <option value="Rodado">Rodado</option>
+          <option value="Temporal">Temporal</option>
+          <option value="Por definir">Por definir</option>
+        </select>
+        <div class="modal-actions">
+          <button id="btn-actualizar-tabla" class="btn-primary">
+            Guardar Cambios
+          </button>
+          <button class="btn-secondary cerrar-modales">Cancelar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL RÁPIDO: NUEVO IMPLEMENTO (FOLIO AUTOMÁTICO IMP-00X) -->
+    <div id="modal-nuevo-imp" class="modal" style="display: none">
+      <div class="modal-content">
+        <h3>Dar de Alta Implemento</h3>
+        <label>Nombre (ej. Sembradora John Deere)</label>
+        <input
+          type="text"
+          id="cat-imp-nombre"
+          placeholder="Sembradora de precisión"
+        />
+        <label>Tipo</label>
+        <select id="cat-imp-tipo">
+          <option value="Sembradora">Sembradora</option>
+          <option value="Cortadora">Cortadora</option>
+          <option value="Fumigadora">Fumigadora</option>
+          <option value="Rastra">Rastra</option>
+          <option value="Subsuelo">Subsuelo</option>
+          <option value="Ensiladora">Ensiladora</option>
+          <option value="Rastrillo">Rastrillo</option>
+          <option value="Empacadora">Empacadora</option>
+        </select>
+        <label>Número de Serie</label>
+        <input type="text" id="cat-imp-serie" placeholder="S/N (Opcional)" />
+        <label>Rancho Base</label>
+        <select id="cat-imp-rancho"></select>
+        <div class="modal-actions">
+          <button id="btn-guardar-imp" class="btn-primary">
+            Guardar Implemento
+          </button>
+          <button class="btn-secondary cerrar-modales">Cancelar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL DE CHECKLIST DE CAMPO DEL INGE -->
+    <div id="modal-checklist" class="modal" style="display: none">
+      <div class="modal-content">
+        <h3 id="modal-ot-titulo">Supervisión Técnica</h3>
+        <p id="modal-ot-detalle" class="subtitle"></p>
+        <div id="checklist-items" class="checklist-box"></div>
+        <label>Observaciones de Campo:</label>
+        <textarea
+          id="inge-obs"
+          rows="3"
+          placeholder="Ej. Filo de navajas OK, sin rocío..."
+        ></textarea>
+        <div class="modal-actions">
+          <button id="btn-guardar-supervision" class="btn-primary">
+            ✅ Validar Supervisión
+          </button>
+          <button id="btn-reportar-falla" class="btn-danger">
+            ⚠️ Reportar Falla a Taller
+          </button>
+          <button id="btn-cerrar-modal" class="btn-secondary">Cerrar</button>
+        </div>
+      </div>
+    </div>
+
+    <footer class="app-footer">
+      Desarrollado por ING. Jose Luis Puente Jaramillo
+    </footer>
+
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>
