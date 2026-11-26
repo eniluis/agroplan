@@ -34,7 +34,7 @@ body {
   background-color: var(--bg);
   color: var(--text-main);
   line-height: 1.45;
-  padding-bottom: 36px;
+  padding-bottom: 92px;
 }
 
 /* ==================== TOPBAR ==================== */
@@ -53,7 +53,7 @@ body {
   align-items: center;
   position: sticky;
   top: 0;
-  z-index: 100;
+  z-index: 950;
   border-bottom: 3px solid var(--gold);
   box-shadow: 0 4px 14px rgba(7, 34, 33, 0.32);
 }
@@ -161,28 +161,48 @@ main,
   margin: 0 auto 18px auto;
 }
 
-/* ==================== PESTAÑAS (5 PESTAÑAS) ==================== */
+/* ==================== PESTAÑAS MÓVIL (BOTTOM NAV) ==================== */
 
 .tabs {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  background: #d8e4e3;
-  padding: 4px;
-  border-radius: 14px;
-  gap: 3px;
-  margin-bottom: 12px;
+  background: #ffffff;
+  padding: 6px 6px calc(6px + env(safe-area-inset-bottom)) 6px;
+  border-top: 2px solid var(--border);
+  border-radius: 16px 16px 0 0;
+  gap: 4px;
+  z-index: 900;
+  box-shadow: 0 -4px 16px rgba(15, 61, 60, 0.12);
 }
 
 .tab-btn {
   background: transparent;
   border: none;
-  padding: 9px 2px;
+  padding: 7px 2px;
   border-radius: 10px;
-  font-size: 0.76rem;
-  font-weight: 700;
+  font-size: 0.72rem;
+  font-weight: 800;
   color: var(--text-muted);
   cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  line-height: 1.15;
   transition: all 0.2s ease;
+}
+
+.tab-btn:hover {
+  background: #f1f5f9;
+  color: var(--primary);
 }
 
 .tab-btn.active {
@@ -447,4 +467,54 @@ textarea:focus {
   color: var(--text-muted);
   font-weight: 700;
   border-top: 1px solid var(--border);
+}
+
+/* ==================== MODO ESCRITORIO / PC (PANEL LATERAL IZQUIERDO) ==================== */
+
+@media (min-width: 768px) {
+  body {
+    padding-bottom: 36px;
+  }
+  .tabs {
+    top: 66px;
+    bottom: 0;
+    left: 0;
+    right: auto;
+    width: 220px;
+    max-width: 220px;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    padding: 18px 12px;
+    border-top: none;
+    border-right: 2px solid var(--border);
+    border-radius: 0;
+    gap: 8px;
+    box-shadow: 4px 0 16px rgba(15, 61, 60, 0.06);
+  }
+  .tab-btn {
+    flex-direction: row;
+    justify-content: flex-start;
+    padding: 13px 14px;
+    font-size: 0.92rem;
+    gap: 10px;
+    text-align: left;
+  }
+  main {
+    max-width: none;
+    margin-left: 220px;
+    padding: 22px 28px;
+  }
+  main > .filter-bar,
+  main > .tab-content {
+    max-width: 960px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .app-footer {
+    max-width: none;
+    margin-left: 220px;
+  }
 }
