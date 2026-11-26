@@ -128,10 +128,17 @@
         <div id="lista-tablas-visual" class="cards-container"></div>
       </section>
 
-      <!-- PESTAÑA 5: HISTORIAL DE LABORES TERMINADAS Y EXPORTACIÓN -->
+      <!-- PESTAÑA 5: HISTORIAL DE LABORES TERMINADAS Y COSECHAS -->
       <section id="tab-historial" class="tab-content" style="display: none">
         <div class="card" style="margin-bottom: 12px">
-          <h3>📊 Labores Terminadas</h3>
+          <h3>📊 Reportes e Historial</h3>
+
+          <label>Tipo de Reporte</label>
+          <select id="hist-tipo-reporte">
+            <option value="LABORES">🚜 Labores Agronómicas Terminadas</option>
+            <option value="CORTES">🌾 Cortes y Cosechas Registradas</option>
+          </select>
+
           <div class="grid-2">
             <div>
               <label>Desde:</label>

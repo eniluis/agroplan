@@ -1,6 +1,54 @@
 import { state } from "../config.js";
 import { supabase } from "../supabaseClient.js";
 
+export function obtenerEstadoCorteAlfalfa(ciclo, cortesCiclo) {
+  const mesActual = new Date().getMonth() + 1; // 1-12
+  const esTemporadaCalida = mesActual >= 3 && mesActual <= 9;
+
+  const diasAmarillo = esTemporadaCalida ? 25 : 32;
+  const diasRojo = esTemporadaCalida ? 33 : 43;
+
+  const fechaBase =
+    cortesCiclo.length > 0
+      ? cortesCiclo[0].fecha_corte
+      : ciclo.fecha_siembra || null;
+
+  if (!fechaBase) return null;
+
+  const dias = Math.floor(
+    (new Date() - new Date(fechaBase + "T00:00:00")) / (1000 * 60 * 60 * 24),
+  );
+
+  if (dias >= diasRojo) {
+    return {
+      dias,
+      nivel: "ROJO",
+      texto: `🔴 LISTA / PASADA DE CORTE (${dias} días)`,
+      bg: "#fee2e2",
+      color: "#991b1b",
+      border: "#fca5a5",
+    };
+  }
+  if (dias >= diasAmarillo) {
+    return {
+      dias,
+      nivel: "AMARILLO",
+      texto: `🟡 PRÓXIMA A CORTE (${dias} días · Revisar 10% floración)`,
+      bg: "#fef9c3",
+      color: "#854d0e",
+      border: "#fde047",
+    };
+  }
+  return {
+    dias,
+    nivel: "VERDE",
+    texto: `🟢 En rebrote (${dias} días desde último corte)`,
+    bg: "#ccfbf1",
+    color: "#0f3d3c",
+    border: "#99f6e4",
+  };
+}
+
 export function inicializarCatalogos(recargarTodo) {
   // Abrir modales rápidos
   document
@@ -223,8 +271,8 @@ export function renderizarTablasVisual() {
       const ciclo = (state.ciclos || []).find((c) => c.id_tabla === t.id_tabla);
       const cultivo = ciclo ? ciclo.cultivo : "Sin cultivo activo";
       const esBarbecho = !ciclo || cultivo.toLowerCase().includes("barbecho");
+      const esAlfalfa = ciclo && cultivo.toLowerCase().includes("alfalfa");
 
-      // Revisar cortes previos de este ciclo
       const cortesCiclo = ciclo
         ? (state.cortes || [])
             .filter((ct) => String(ct.id_ciclo) === String(ciclo.id_ciclo))
@@ -234,19 +282,26 @@ export function renderizarTablasVisual() {
       let infoCorteHtml = "";
       if (cortesCiclo.length > 0) {
         const ultimo = cortesCiclo[0];
-        const diasDesdeCorte = Math.floor(
-          (new Date() - new Date(ultimo.fecha_corte + "T00:00:00")) /
-            (1000 * 60 * 60 * 24),
-        );
         const rendHa =
           Number(t.hectareas) > 0
             ? (Number(ultimo.cantidad_total) / Number(t.hectareas)).toFixed(1)
             : 0;
-        infoCorteHtml = `
-          <div style="margin-top: 5px; font-size: 0.8rem; color: #0f3d3c; background: #ccfbf1; padding: 4px 8px; border-radius: 6px; display: inline-block; font-weight: 700;">
-            🌾 Corte #${ultimo.numero_corte}: ${ultimo.cantidad_total} ${ultimo.unidad_medida} (${rendHa}/ha) · Hace ${diasDesdeCorte} día(s)
+        infoCorteHtml += `
+          <div style="margin-top: 5px; font-size: 0.78rem; color: #334155;">
+            📦 Último: <strong>Corte #${ultimo.numero_corte}</strong> (${ultimo.cantidad_total} ${ultimo.unidad_medida} · ${rendHa}/ha)
           </div>
         `;
+      }
+
+      if (esAlfalfa) {
+        const semaforo = obtenerEstadoCorteAlfalfa(ciclo, cortesCiclo);
+        if (semaforo) {
+          infoCorteHtml += `
+            <div style="margin-top: 6px; font-size: 0.78rem; color: ${semaforo.color}; background: ${semaforo.bg}; border: 1px solid ${semaforo.border}; padding: 4px 8px; border-radius: 6px; display: inline-block; font-weight: 800;">
+              ${semaforo.texto}
+            </div>
+          `;
+        }
       }
 
       return `

@@ -1,5 +1,6 @@
 import { OFFLINE_QUEUE_KEY, state } from "../config.js";
 import { supabase, actualizarEstadoRed } from "../supabaseClient.js";
+import { obtenerEstadoCorteAlfalfa } from "./catalogos.js";
 
 let ordenActual = null;
 let recargarCallback = null;
@@ -130,9 +131,83 @@ async function guardarAccionInge(nuevoEstatus) {
   if (recargarCallback) await recargarCallback();
 }
 
+function construirBannerAlertasAlfalfa() {
+  const tablasFiltradas = (state.tablas || []).filter(
+    (t) =>
+      state.selectedRancho === "TODOS" || t.id_rancho === state.selectedRancho,
+  );
+
+  const alertas = [];
+
+  tablasFiltradas.forEach((t) => {
+    const ciclo = (state.ciclos || []).find((c) => c.id_tabla === t.id_tabla);
+    if (!ciclo || !ciclo.cultivo.toLowerCase().includes("alfalfa")) return;
+
+    const cortesCiclo = (state.cortes || [])
+      .filter((ct) => String(ct.id_ciclo) === String(ciclo.id_ciclo))
+      .sort((a, b) => new Date(b.fecha_corte) - new Date(a.fecha_corte));
+
+    const semaforo = obtenerEstadoCorteAlfalfa(ciclo, cortesCiclo);
+    if (
+      semaforo &&
+      (semaforo.nivel === "ROJO" || semaforo.nivel === "AMARILLO")
+    ) {
+      const ranchoNombre =
+        t.ranchos && t.ranchos.nombre ? t.ranchos.nombre : t.id_rancho;
+      alertas.push({
+        id_tabla: t.id_tabla,
+        ranchoNombre,
+        nombre_tabla: t.nombre_tabla,
+        hectareas: t.hectareas,
+        semaforo,
+      });
+    }
+  });
+
+  if (alertas.length === 0) return "";
+
+  // Ordenar primero las rojas (más días)
+  alertas.sort((a, b) => b.semaforo.dias - a.semaforo.dias);
+
+  const hayRojas = alertas.some((a) => a.semaforo.nivel === "ROJO");
+  const bordeColor = hayRojas ? "#dc2626" : "#eab308";
+  const fondoBanner = hayRojas ? "#fef2f2" : "#fefce8";
+  const abrirPorDefecto = state.selectedRancho !== "TODOS" ? "open" : "";
+
+  return `
+    <details ${abrirPorDefecto} class="card" style="background: ${fondoBanner}; border: 1.5px solid ${bordeColor}; border-left: 6px solid ${bordeColor}; padding: 12px 16px;">
+      <summary style="cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; color: ${hayRojas ? "#991b1b" : "#854d0e"}; font-weight: 800; font-size: 0.94rem;">
+        <span>🌾 Alertas de Corte en Alfalfa (${alertas.length})</span>
+        <span style="font-size: 0.78rem; background: #ffffff; padding: 3px 9px; border-radius: 999px; border: 1px solid ${bordeColor};">
+          Ver / Ocultar ▾
+        </span>
+      </summary>
+      <div style="display: flex; flex-direction: column; gap: 6px; margin-top: 10px;">
+        ${alertas
+          .map(
+            (a) => `
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #ffffff; padding: 8px 10px; border-radius: 10px; border: 1px solid ${a.semaforo.border};">
+            <div style="font-size: 0.82rem;">
+              <strong style="color: #0f172a;">${a.ranchoNombre} — ${a.nombre_tabla}</strong> (${a.hectareas} ha)
+              <div style="color: ${a.semaforo.color}; font-weight: 800; margin-top: 2px;">${a.semaforo.texto}</div>
+            </div>
+            <button class="btn-secondary btn-ir-corte-alerta" data-id="${a.id_tabla}" style="width: auto; min-height: 34px; margin-top: 0; padding: 5px 10px; font-size: 0.78rem; white-space: nowrap;">
+              🌾 Cortar
+            </button>
+          </div>
+        `,
+          )
+          .join("")}
+      </div>
+    </details>
+  `;
+}
+
 export function renderizarOrdenesInge() {
   const cont = document.getElementById("lista-ot-inge");
   if (!cont) return;
+
+  const bannerAlertasHtml = construirBannerAlertasAlfalfa();
 
   const filtradas = (state.ordenes || []).filter((ot) => {
     if (state.selectedRancho === "TODOS") return true;
@@ -145,11 +220,13 @@ export function renderizarOrdenesInge() {
 
   if (filtradas.length === 0) {
     cont.innerHTML =
+      bannerAlertasHtml +
       '<div class="card"><p>No hay Órdenes de Trabajo pendientes en este rancho.</p></div>';
+    enlazarBotonesCorteAlerta(cont);
     return;
   }
 
-  cont.innerHTML = filtradas
+  const tarjetasOtHtml = filtradas
     .map((ot) => {
       const tablaObj =
         ot.cultivos_ciclos && ot.cultivos_ciclos.tablas_agricolas
@@ -203,6 +280,10 @@ export function renderizarOrdenesInge() {
         `;
     })
     .join("");
+
+  cont.innerHTML = bannerAlertasHtml + tarjetasOtHtml;
+
+  enlazarBotonesCorteAlerta(cont);
 
   cont.querySelectorAll(".btn-abrir-sup").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -260,6 +341,67 @@ export function renderizarOrdenesInge() {
         inputHa.value = ordenActual.hectareas_trabajadas || haProg || "";
 
       document.getElementById("modal-checklist").style.display = "flex";
+    });
+  });
+}
+
+function enlazarBotonesCorteAlerta(cont) {
+  cont.querySelectorAll(".btn-ir-corte-alerta").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id_tabla = btn.dataset.id;
+      const tabla = (state.tablas || []).find((t) => t.id_tabla === id_tabla);
+      const ciclo = (state.ciclos || []).find((c) => c.id_tabla === id_tabla);
+      if (!tabla || !ciclo) return;
+
+      const ranchoNombre =
+        tabla.ranchos && tabla.ranchos.nombre
+          ? tabla.ranchos.nombre
+          : tabla.id_rancho;
+
+      const cortesPrevios = (state.cortes || [])
+        .filter((ct) => String(ct.id_ciclo) === String(ciclo.id_ciclo))
+        .sort((a, b) => a.numero_corte - b.numero_corte);
+
+      const siguienteCorte =
+        cortesPrevios.length > 0
+          ? Math.max(...cortesPrevios.map((c) => Number(c.numero_corte))) + 1
+          : 1;
+
+      document.getElementById("corte-ciclo-id").value = ciclo.id_ciclo;
+      document.getElementById("corte-tabla-ha").value = tabla.hectareas || 0;
+      document.getElementById("corte-tabla-titulo").textContent =
+        `🌾 ${ranchoNombre} — ${tabla.nombre_tabla}`;
+      document.getElementById("corte-tabla-subtitulo").textContent =
+        `Cultivo: ${ciclo.cultivo} · Superficie: ${tabla.hectareas} ha`;
+
+      document.getElementById("corte-numero").value = siguienteCorte;
+      document.getElementById("corte-fecha").value = new Date()
+        .toISOString()
+        .split("T")[0];
+      document.getElementById("corte-unidad").value = "Pacas";
+      document.getElementById("corte-cantidad").value = "";
+      document.getElementById("corte-humedad").value = "";
+      document.getElementById("corte-obs").value = "";
+
+      const histBox = document.getElementById("corte-historial-previo");
+      if (cortesPrevios.length === 0) {
+        histBox.innerHTML =
+          "<span>Sin cortes registrados aún en este ciclo.</span>";
+      } else {
+        histBox.innerHTML =
+          "<strong>Cortes previos de este ciclo:</strong>" +
+          cortesPrevios
+            .map((ct) => {
+              const rend =
+                Number(tabla.hectareas) > 0
+                  ? ` (${(Number(ct.cantidad_total) / Number(tabla.hectareas)).toFixed(1)}/ha)`
+                  : "";
+              return `<div>• Corte #${ct.numero_corte} (${ct.fecha_corte}): <strong>${ct.cantidad_total} ${ct.unidad_medida}</strong>${rend}</div>`;
+            })
+            .join("");
+      }
+
+      document.getElementById("modal-corte-tabla").style.display = "flex";
     });
   });
 }
