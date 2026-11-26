@@ -295,6 +295,23 @@ window.addEventListener("appinstalled", () => {
 });
 
 // Registrar Service Worker
+// Auto-actualización de la PWA cuando subes cambios nuevos a Git
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js").catch(() => {});
+  let refrescando = false;
+
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (refrescando) return;
+    refrescando = true;
+    window.location.reload();
+  });
+
+  navigator.serviceWorker.register("./sw.js").then((reg) => {
+    // Revisar actualizaciones al abrir y cada vez que el usuario vuelve a la app
+    reg.update();
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        reg.update();
+      }
+    });
+  });
 }
