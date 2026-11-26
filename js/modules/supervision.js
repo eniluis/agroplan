@@ -1,21 +1,151 @@
-import { state } from "../config.js";
-import { supabase, encolarOffline } from "../supabaseClient.js";
+import { OFFLINE_QUEUE_KEY, state } from "../config.js";
+import { supabase, actualizarEstadoRed } from "../supabaseClient.js";
+
+let ordenActual = null;
+let recargarCallback = null;
+
+export function inicializarSupervision(onRecargar) {
+  recargarCallback = onRecargar;
+
+  document.getElementById("btn-cerrar-modal").addEventListener("click", () => {
+    document.getElementById("modal-checklist").style.display = "none";
+    ordenActual = null;
+  });
+
+  // 1. Validar Supervisión (deja la OT activa en 'supervisada')
+  document
+    .getElementById("btn-guardar-supervision")
+    .addEventListener("click", async () => {
+      await guardarAccionInge("supervisada");
+    });
+
+  // 2. Cerrar Labor definitivamente (pasa a 'terminada' con fecha_fin_real y hectareas_trabajadas)
+  const btnCerrarOt = document.getElementById("btn-cerrar-ot");
+  if (btnCerrarOt) {
+    btnCerrarOt.addEventListener("click", async () => {
+      await guardarAccionInge("terminada");
+    });
+  }
+
+  // 3. Reportar Falla directo a AgroFleet QR
+  document
+    .getElementById("btn-reportar-falla")
+    .addEventListener("click", () => {
+      if (!ordenActual) return;
+
+      const descripcionFalla = document.getElementById("inge-obs").value.trim();
+      if (!descripcionFalla) {
+        return alert(
+          'Escribe en "Observaciones de Campo" qué falla presenta el tractor o implemento antes de enviarlo a taller.',
+        );
+      }
+
+      const ranchoNombre =
+        ordenActual.cultivos_ciclos &&
+        ordenActual.cultivos_ciclos.tablas_agricolas &&
+        ordenActual.cultivos_ciclos.tablas_agricolas.ranchos
+          ? ordenActual.cultivos_ciclos.tablas_agricolas.ranchos.nombre
+          : "";
+
+      const params = new URLSearchParams({
+        origen: "AgroPlan",
+        id_ot: ordenActual.id_ot,
+        tractor: ordenActual.id_tractor || "",
+        implemento: ordenActual.id_implemento || "",
+        rancho: ranchoNombre,
+        reporta:
+          state.currentUser && state.currentUser.nombre
+            ? state.currentUser.nombre
+            : "Inge Campo",
+        falla: descripcionFalla,
+      });
+
+      const urlAgroFleet = `../agrofleet-qr/index.html?${params.toString()}`;
+      window.open(urlAgroFleet, "_blank");
+    });
+}
+
+async function guardarAccionInge(nuevoEstatus) {
+  if (!ordenActual) return;
+
+  const checkboxes = document.querySelectorAll(
+    '#checklist-items input[type="checkbox"]',
+  );
+  const checklistResultado = {};
+  checkboxes.forEach((cb) => {
+    checklistResultado[cb.dataset.item] = cb.checked;
+  });
+
+  const obs = document.getElementById("inge-obs").value.trim();
+  const inputHa = document.getElementById("inge-ha-trabajadas");
+  const haTrabajadasVal = inputHa ? parseFloat(inputHa.value) : NaN;
+
+  if (
+    nuevoEstatus === "terminada" &&
+    (isNaN(haTrabajadasVal) || haTrabajadasVal <= 0)
+  ) {
+    return alert("Para cerrar la labor, captura las Hectáreas Trabajadas.");
+  }
+
+  const payload = {
+    estatus: nuevoEstatus,
+    checklist_resultado: checklistResultado,
+    observaciones_inge: obs || null,
+    id_supervisor:
+      state.currentUser && state.currentUser.id_usuario
+        ? state.currentUser.id_usuario
+        : null,
+  };
+
+  if (nuevoEstatus === "terminada") {
+    payload.fecha_fin_real = new Date().toISOString();
+    payload.hectareas_trabajadas = haTrabajadasVal;
+  }
+
+  if (state.isOnline) {
+    const { error } = await supabase
+      .from("ordenes_trabajo")
+      .update(payload)
+      .eq("id_ot", ordenActual.id_ot);
+
+    if (error) {
+      return alert("Error al guardar en Supabase: " + error.message);
+    }
+  } else {
+    state.offlineQueue.push({
+      table: "ordenes_trabajo",
+      action: "update",
+      match: { id_ot: ordenActual.id_ot },
+      data: payload,
+    });
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(state.offlineQueue));
+    actualizarEstadoRed();
+    alert(
+      "Sin conexión: registro guardado localmente. Se sincronizará al volver a tener internet.",
+    );
+  }
+
+  document.getElementById("modal-checklist").style.display = "none";
+  ordenActual = null;
+  if (recargarCallback) await recargarCallback();
+}
 
 export function renderizarOrdenesInge() {
   const cont = document.getElementById("lista-ot-inge");
-  const filtradas = state.ordenes.filter((ot) => {
+  if (!cont) return;
+
+  const filtradas = (state.ordenes || []).filter((ot) => {
+    if (state.selectedRancho === "TODOS") return true;
     const idRancho =
       ot.cultivos_ciclos && ot.cultivos_ciclos.tablas_agricolas
         ? ot.cultivos_ciclos.tablas_agricolas.id_rancho
         : null;
-    return (
-      state.selectedRancho === "TODOS" || idRancho === state.selectedRancho
-    );
+    return String(idRancho) === String(state.selectedRancho);
   });
 
   if (filtradas.length === 0) {
     cont.innerHTML =
-      '<div class="card"><p>No hay labores programadas para este filtro.</p></div>';
+      '<div class="card"><p>No hay Órdenes de Trabajo pendientes en este rancho.</p></div>';
     return;
   }
 
@@ -24,175 +154,112 @@ export function renderizarOrdenesInge() {
       const tablaObj =
         ot.cultivos_ciclos && ot.cultivos_ciclos.tablas_agricolas
           ? ot.cultivos_ciclos.tablas_agricolas
-          : {};
-      const rancho = tablaObj.ranchos ? tablaObj.ranchos.nombre : "";
-      const tabla = tablaObj.nombre_tabla || "";
+          : null;
+      const rancho =
+        tablaObj && tablaObj.ranchos ? tablaObj.ranchos.nombre : "";
+      const tabla = tablaObj ? tablaObj.nombre_tabla : "";
       const cultivo = ot.cultivos_ciclos ? ot.cultivos_ciclos.cultivo : "";
       const labor = ot.catalogo_manejos
         ? ot.catalogo_manejos.nombre_manejo
-        : "";
-      const equipo = ot.tractores ? ot.tractores.modelo : "Sin tractor";
-      const imp = ot.implementos
-        ? ` + ${ot.implementos.nombre} (S/N: ${ot.implementos.numero_serie})`
-        : "";
+        : "Labor Agronómica";
+      const tractor = ot.tractores
+        ? `${ot.id_tractor} (${ot.tractores.modelo})`
+        : ot.id_tractor;
+      const implemento = ot.implementos
+        ? ot.implementos.nombre
+        : "Autopropulsada / Sin imp.";
+      const operadorObj = (state.usuarios || []).find(
+        (u) => String(u.id_usuario) === String(ot.id_operador),
+      );
+      const operadorNombre = operadorObj ? operadorObj.nombre : "Sin operador";
+
+      const esSupervisada = ot.estatus === "supervisada";
+      const colorBorde = esSupervisada ? "#eab308" : "#166534";
+      const badgeBg = esSupervisada ? "#fef08a" : "#dcfce7";
+      const badgeColor = esSupervisada ? "#854d0e" : "#166534";
 
       return `
-            <div class="card ot-card ${ot.estatus}">
-                <small>📅 ${ot.fecha_programada} | <strong>${ot.estatus.toUpperCase()}</strong></small>
-                <h3>${rancho} — ${tabla} (${cultivo})</h3>
-                <p><strong>Labor:</strong> ${labor}</p>
-                <p><strong>Equipo:</strong> ${equipo}${imp}</p>
-                <button class="btn-primary" data-ot="${ot.id_ot}">🔍 Supervisar en Campo</button>
+            <div class="card" style="border-left: 5px solid ${colorBorde};">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                    <span class="badge" style="background: ${badgeBg}; color: ${badgeColor};">
+                        ${ot.estatus.toUpperCase()} — OT #${ot.id_ot}
+                    </span>
+                    <small style="color: #64748b; font-weight: 700;">📅 ${ot.fecha_programada}</small>
+                </div>
+
+                <strong style="font-size: 1.05rem; display: block; margin-bottom: 4px;">${labor}</strong>
+                <p style="color: #0f3d24; font-weight: 700; margin-bottom: 6px;">
+                    📍 ${rancho} — ${tabla} (${cultivo})
+                </p>
+                <p style="font-size: 0.86rem; color: #334155;">
+                    🚜 <strong>Equipo:</strong> ${tractor} | ⚙️ ${implemento}<br/>
+                    👷 <strong>Operador:</strong> ${operadorNombre}
+                </p>
+
+                <button class="btn-primary btn-abrir-sup" data-id="${ot.id_ot}">
+                    📋 Supervisar / Cerrar Labor
+                </button>
             </div>
         `;
     })
     .join("");
 
-  cont.querySelectorAll("button[data-ot]").forEach((btn) => {
-    btn.addEventListener("click", () =>
-      abrirChecklist(parseInt(btn.dataset.ot)),
-    );
-  });
-}
-
-function abrirChecklist(idOt) {
-  const ot = state.ordenes.find((o) => o.id_ot === idOt);
-  state.activeOt = ot;
-  const nombreManejo = ot.catalogo_manejos
-    ? ot.catalogo_manejos.nombre_manejo
-    : "";
-  const nombreTabla =
-    ot.cultivos_ciclos && ot.cultivos_ciclos.tablas_agricolas
-      ? ot.cultivos_ciclos.tablas_agricolas.nombre_tabla
-      : "";
-  const modeloTractor = ot.tractores ? ot.tractores.modelo : "N/A";
-
-  document.getElementById("modal-ot-titulo").textContent =
-    `${nombreManejo} — ${nombreTabla}`;
-  document.getElementById("modal-ot-detalle").textContent =
-    `Equipo: ${modeloTractor} ${ot.implementos ? "+ " + ot.implementos.nombre : ""}`;
-
-  const lista =
-    ot.checklist_resultado && ot.checklist_resultado.length > 0
-      ? ot.checklist_resultado
-      : ot.catalogo_manejos && ot.catalogo_manejos.checklist_default
-        ? ot.catalogo_manejos.checklist_default
-        : [];
-
-  document.getElementById("checklist-items").innerHTML = lista
-    .map(
-      (c, idx) => `
-        <div class="check-row">
-            <input type="checkbox" id="chk-${idx}" ${c.ok ? "checked" : ""}>
-            <label for="chk-${idx}" style="margin:0;">${c.item}</label>
-        </div>
-    `,
-    )
-    .join("");
-
-  document.getElementById("inge-obs").value = ot.observaciones_inge || "";
-  document.getElementById("modal-checklist").style.display = "flex";
-}
-
-export function abrirReporteFallaEnAgroFleet({
-  tractorId,
-  rancho,
-  descripcionFalla,
-  otId,
-  prioridad = "URGENTE",
-}) {
-  const baseUrl = "https://eniluis.github.io/agrofleet-qr/";
-  const params = new URLSearchParams();
-
-  params.set("screen", "report-fault");
-  if (tractorId) params.set("tractor", String(tractorId).trim().toUpperCase());
-  if (rancho) params.set("rancho", String(rancho).trim());
-  if (descripcionFalla) params.set("falla", String(descripcionFalla).trim());
-  if (otId !== undefined && otId !== null && otId !== "") {
-    params.set("ot", String(otId));
-  }
-  if (prioridad)
-    params.set("prioridad", String(prioridad).trim().toUpperCase());
-
-  const targetUrl = `${baseUrl}?${params.toString()}`;
-  window.open(targetUrl, "_blank", "noopener,noreferrer");
-}
-
-export function inicializarSupervision(recargarTodo) {
-  document
-    .getElementById("btn-guardar-supervision")
-    .addEventListener("click", async () => {
-      const ot = state.activeOt;
-      const base =
-        ot.checklist_resultado && ot.checklist_resultado.length > 0
-          ? ot.checklist_resultado
-          : ot.catalogo_manejos && ot.catalogo_manejos.checklist_default
-            ? ot.catalogo_manejos.checklist_default
-            : [];
-
-      const resultado = base.map((c, idx) => ({
-        item: c.item,
-        ok: document.getElementById(`chk-${idx}`).checked,
-      }));
-
-      const payload = {
-        estatus: "supervisada",
-        checklist_resultado: resultado,
-        observaciones_inge: document.getElementById("inge-obs").value.trim(),
-        id_supervisor: state.currentUser.id_usuario,
-      };
-
-      if (state.isOnline) {
-        await supabase
-          .from("ordenes_trabajo")
-          .update(payload)
-          .eq("id_ot", ot.id_ot);
-        await recargarTodo();
-      } else {
-        encolarOffline({
-          tabla: "ordenes_trabajo",
-          accion: "update",
-          pk: "id_ot",
-          id: ot.id_ot,
-          payload,
-        });
-      }
-      document.getElementById("modal-checklist").style.display = "none";
-    });
-
-  document
-    .getElementById("btn-reportar-falla")
-    .addEventListener("click", () => {
-      const ot = state.activeOt;
-      if (!ot) return;
-
-      const obs =
-        document.getElementById("inge-obs").value.trim() ||
-        "Falla detectada en supervisión de campo";
+  cont.querySelectorAll(".btn-abrir-sup").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idOt = btn.dataset.id;
+      ordenActual = filtradas.find((o) => String(o.id_ot) === String(idOt));
+      if (!ordenActual) return;
 
       const tablaObj =
-        ot.cultivos_ciclos && ot.cultivos_ciclos.tablas_agricolas
-          ? ot.cultivos_ciclos.tablas_agricolas
-          : {};
-      const tablaNombre = tablaObj.nombre_tabla || "Sin tabla";
-      const ranchoCodigo =
-        tablaObj.id_rancho || (tablaObj.ranchos ? tablaObj.ranchos.nombre : "");
-      const impDetalle = ot.implementos
-        ? ` | Implemento: ${ot.implementos.nombre} (S/N: ${ot.implementos.numero_serie || "S/N"})`
+        ordenActual.cultivos_ciclos &&
+        ordenActual.cultivos_ciclos.tablas_agricolas
+          ? ordenActual.cultivos_ciclos.tablas_agricolas
+          : null;
+      const rancho =
+        tablaObj && tablaObj.ranchos ? tablaObj.ranchos.nombre : "";
+      const tabla = tablaObj ? tablaObj.nombre_tabla : "";
+      const haProg =
+        ordenActual.hectareas_programadas ||
+        (tablaObj ? tablaObj.hectareas : "") ||
+        "";
+      const labor = ordenActual.catalogo_manejos
+        ? ordenActual.catalogo_manejos.nombre_manejo
         : "";
 
-      abrirReporteFallaEnAgroFleet({
-        tractorId: ot.id_tractor || "",
-        rancho: ranchoCodigo,
-        descripcionFalla: `[Supervisión Campo - ${tablaNombre}] ${obs}${impDetalle}`,
-        otId: ot.id_ot,
-        prioridad: "URGENTE",
-      });
+      document.getElementById("modal-ot-titulo").textContent =
+        `OT #${ordenActual.id_ot} — ${labor}`;
+      document.getElementById("modal-ot-detalle").textContent =
+        `${rancho} · ${tabla} (${haProg} ha prog.)`;
 
-      document.getElementById("modal-checklist").style.display = "none";
+      const items =
+        ordenActual.catalogo_manejos &&
+        ordenActual.catalogo_manejos.checklist_default
+          ? ordenActual.catalogo_manejos.checklist_default
+          : [
+              "Calibración y estado de implemento OK",
+              "Humedad de suelo adecuada",
+              "Profundidad / altura de trabajo correcta",
+            ];
+      const guardados = ordenActual.checklist_resultado || {};
+
+      document.getElementById("checklist-items").innerHTML = items
+        .map(
+          (item) => `
+                <label>
+                    <input type="checkbox" data-item="${item}" ${guardados[item] ? "checked" : ""} />
+                    ${item}
+                </label>
+            `,
+        )
+        .join("");
+
+      document.getElementById("inge-obs").value =
+        ordenActual.observaciones_inge || "";
+      const inputHa = document.getElementById("inge-ha-trabajadas");
+      if (inputHa)
+        inputHa.value = ordenActual.hectareas_trabajadas || haProg || "";
+
+      document.getElementById("modal-checklist").style.display = "flex";
     });
-
-  document.getElementById("btn-cerrar-modal").addEventListener("click", () => {
-    document.getElementById("modal-checklist").style.display = "none";
   });
 }

@@ -18,6 +18,7 @@ import {
   renderizarTablasVisual,
 } from "./modules/catalogos.js";
 import { renderizarFlota } from "./modules/flota.js";
+import { inicializarHistorial, cargarHistorial } from "./modules/historial.js";
 
 window.addEventListener("online", () => {
   state.isOnline = true;
@@ -30,11 +31,14 @@ window.addEventListener("offline", () => {
   actualizarEstadoRed();
 });
 
-document
-  .getElementById("btn-sync")
-  .addEventListener("click", () => sincronizarColaOffline(cargarDatosMaestros));
+const btnSync = document.getElementById("btn-sync");
+if (btnSync) {
+  btnSync.addEventListener("click", () =>
+    sincronizarColaOffline(cargarDatosMaestros),
+  );
+}
 
-// Iniciar sesión con PIN
+// Iniciar sesión con PIN (Solo ADMIN e INGE_CAMPO)
 document.getElementById("btn-login").addEventListener("click", async () => {
   const pin = document.getElementById("pin-input").value.trim();
   if (!pin) return alert("Ingresa tu PIN");
@@ -81,88 +85,127 @@ async function iniciarApp() {
   );
   actualizarEstadoRed();
 
-  inicializarSupervision(cargarDatosMaestros);
-  inicializarProgramacion(cargarDatosMaestros);
-  inicializarCatalogos(cargarDatosMaestros);
+  try {
+    inicializarSupervision(cargarDatosMaestros);
+  } catch (e) {
+    console.error("Error supervision:", e);
+  }
+  try {
+    inicializarProgramacion(cargarDatosMaestros);
+  } catch (e) {
+    console.error("Error programacion:", e);
+  }
+  try {
+    inicializarCatalogos(cargarDatosMaestros);
+  } catch (e) {
+    console.error("Error catalogos:", e);
+  }
+  try {
+    inicializarHistorial();
+  } catch (e) {
+    console.error("Error historial:", e);
+  }
 
   await cargarDatosMaestros();
 }
 
 async function cargarDatosMaestros() {
-  const [
-    ranchos,
-    tablas,
-    ciclos,
-    manejos,
-    flota,
-    implementos,
-    ordenes,
-    usuarios,
-  ] = await Promise.all([
-    supabase.from("ranchos").select("*").eq("activo", true),
-    supabase
-      .from("tablas_agricolas")
-      .select("*, ranchos(nombre)")
-      .eq("activo", true),
-    supabase
-      .from("cultivos_ciclos")
-      .select(
-        "*, tablas_agricolas(nombre_tabla, hectareas, id_rancho, ranchos(nombre))",
-      )
-      .eq("estatus", "activo"),
-    supabase
-      .from("catalogo_manejos")
+  try {
+    // 1. Cargar ranchos primero para garantizar que el filtro superior siempre funcione
+    const resRanchos = await supabase
+      .from("ranchos")
       .select("*")
-      .eq("activo", true)
-      .order("id_manejo"),
-    supabase.from("v_estado_flota_agricola").select("*"),
-    supabase
-      .from("implementos")
-      .select("*")
-      .eq("estatus_operativo", "disponible"),
-    supabase
-      .from("ordenes_trabajo")
-      .select(
-        `
-            *,
-            catalogo_manejos(nombre_manejo, checklist_default),
-            cultivos_ciclos(cultivo, tablas_agricolas(nombre_tabla, id_rancho, ranchos(nombre))),
-            tractores(modelo, serie),
-            implementos(nombre, numero_serie)
-        `,
-      )
-      .in("estatus", ["programada", "en_proceso", "supervisada"])
-      .order("fecha_programada"),
-    supabase
-      .from("usuarios_roles")
-      .select("id_usuario, nombre, rol")
-      .eq("activo", true)
-      .in("rol", ["OPERADOR_CAMPO", "INGE_CAMPO", "ADMIN"])
-      .order("nombre"),
-  ]);
+      .eq("activo", true);
+    if (resRanchos.error) {
+      alert("Error cargando ranchos: " + resRanchos.error.message);
+    }
+    state.ranchos = resRanchos.data || [];
 
-  state.ranchos = ranchos.data || [];
-  state.tablas = tablas.data || [];
-  state.ciclos = ciclos.data || [];
-  state.manejos = manejos.data || [];
-  state.tractores = flota.data || [];
-  state.implementos = implementos.data || [];
-  state.ordenes = ordenes.data || [];
-  state.usuarios = usuarios.data || [];
+    const filterRancho = document.getElementById("select-rancho-filter");
+    if (filterRancho) {
+      filterRancho.innerHTML =
+        '<option value="TODOS">Todos los Ranchos</option>' +
+        state.ranchos
+          .map((r) => `<option value="${r.id_rancho}">${r.nombre}</option>`)
+          .join("");
+      filterRancho.value = state.selectedRancho || "TODOS";
+    }
 
-  const filterRancho = document.getElementById("select-rancho-filter");
-  filterRancho.innerHTML =
-    '<option value="TODOS">Todos los Ranchos</option>' +
-    state.ranchos
-      .map((r) => `<option value="${r.id_rancho}">${r.nombre}</option>`)
-      .join("");
-  filterRancho.value = state.selectedRancho;
+    // 2. Cargar el resto de catálogos y movimientos
+    const [
+      tablas,
+      ciclos,
+      manejos,
+      flota,
+      implementos,
+      ordenes,
+      usuarios,
+      cortes,
+    ] = await Promise.all([
+      supabase
+        .from("tablas_agricolas")
+        .select("*, ranchos(nombre)")
+        .eq("activo", true),
+      supabase
+        .from("cultivos_ciclos")
+        .select(
+          "*, tablas_agricolas(nombre_tabla, hectareas, id_rancho, ranchos(nombre))",
+        )
+        .eq("estatus", "activo"),
+      supabase
+        .from("catalogo_manejos")
+        .select("*")
+        .eq("activo", true)
+        .order("id_manejo"),
+      supabase.from("v_estado_flota_agricola").select("*"),
+      supabase
+        .from("implementos")
+        .select("*")
+        .eq("estatus_operativo", "disponible"),
+      supabase
+        .from("ordenes_trabajo")
+        .select(
+          `
+              *,
+              catalogo_manejos(nombre_manejo, checklist_default),
+              cultivos_ciclos(cultivo, tablas_agricolas(nombre_tabla, id_rancho, ranchos(nombre))),
+              tractores(modelo, serie),
+              implementos(nombre, numero_serie)
+          `,
+        )
+        .in("estatus", ["programada", "en_proceso", "supervisada"])
+        .order("fecha_programada"),
+      supabase
+        .from("usuarios_roles")
+        .select("id_usuario, nombre, rol")
+        .eq("activo", true)
+        .in("rol", ["OPERADOR_CAMPO", "INGE_CAMPO", "ADMIN"])
+        .order("nombre"),
+      supabase
+        .from("cosechas_cortes")
+        .select("*")
+        .order("numero_corte", { ascending: true }),
+    ]);
 
-  llenarSelectoresProgramacion();
-  llenarSelectoresCatalogos();
-  renderizarOrdenesInge();
-  renderizarFlota();
-  renderizarTablasVisual();
+    state.tablas = tablas && tablas.data ? tablas.data : [];
+    state.ciclos = ciclos && ciclos.data ? ciclos.data : [];
+    state.manejos = manejos && manejos.data ? manejos.data : [];
+    state.tractores = flota && flota.data ? flota.data : [];
+    state.implementos = implementos && implementos.data ? implementos.data : [];
+    state.ordenes = ordenes && ordenes.data ? ordenes.data : [];
+    state.usuarios = usuarios && usuarios.data ? usuarios.data : [];
+    state.cortes = cortes && cortes.data ? cortes.data : [];
+
+    llenarSelectoresProgramacion();
+    llenarSelectoresCatalogos();
+    renderizarOrdenesInge();
+    renderizarFlota();
+    renderizarTablasVisual();
+    cargarHistorial();
+  } catch (err) {
+    console.error("Error general en cargarDatosMaestros:", err);
+    alert("Error de carga en AgroPlan: " + err.message);
+  }
 }
 
 // Navegación de pestañas
@@ -175,7 +218,11 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
       .querySelectorAll(".tab-content")
       .forEach((c) => (c.style.display = "none"));
     btn.classList.add("active");
-    document.getElementById(btn.dataset.tab).style.display = "block";
+    const target = document.getElementById(btn.dataset.tab);
+    if (target) target.style.display = "block";
+    if (btn.dataset.tab === "tab-historial") {
+      cargarHistorial();
+    }
   });
 });
 
@@ -188,6 +235,7 @@ document
     llenarSelectoresProgramacion();
     renderizarFlota();
     renderizarTablasVisual();
+    cargarHistorial();
   });
 
 // Restaurar sesión guardada automáticamente al abrir la app
@@ -250,4 +298,3 @@ window.addEventListener("appinstalled", () => {
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
-ñ;

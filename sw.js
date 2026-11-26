@@ -1,4 +1,4 @@
-const CACHE_NAME = "agroplan-pwa-v1";
+const CACHE_NAME = "agroplan-pwa-v9";
 const ASSETS = [
   "./",
   "./index.html",

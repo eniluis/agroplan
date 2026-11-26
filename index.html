@@ -3,7 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#1b5e20" />
+    <meta name="theme-color" content="#0f3d3c" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta
       name="apple-mobile-web-app-status-bar-style"
@@ -59,6 +60,7 @@
         <button class="tab-btn" data-tab="tab-programar">📅 Programar</button>
         <button class="tab-btn" data-tab="tab-flota">🚜 Flota</button>
         <button class="tab-btn" data-tab="tab-catalogos">🗂️ Tablas</button>
+        <button class="tab-btn" data-tab="tab-historial">📊 Historial</button>
       </nav>
 
       <div class="filter-bar">
@@ -124,6 +126,33 @@
           </button>
         </div>
         <div id="lista-tablas-visual" class="cards-container"></div>
+      </section>
+
+      <!-- PESTAÑA 5: HISTORIAL DE LABORES TERMINADAS Y EXPORTACIÓN -->
+      <section id="tab-historial" class="tab-content" style="display: none">
+        <div class="card" style="margin-bottom: 12px">
+          <h3>📊 Labores Terminadas</h3>
+          <div class="grid-2">
+            <div>
+              <label>Desde:</label>
+              <input type="date" id="hist-fecha-desde" />
+            </div>
+            <div>
+              <label>Hasta:</label>
+              <input type="date" id="hist-fecha-hasta" />
+            </div>
+          </div>
+          <div class="action-bar" style="margin-top: 12px; margin-bottom: 0">
+            <button id="btn-filtrar-historial" class="btn-primary">
+              🔍 Consultar
+            </button>
+            <button id="btn-exportar-csv" class="btn-secondary">
+              📥 Descargar Excel
+            </button>
+          </div>
+        </div>
+        <div id="resumen-historial" style="margin-bottom: 10px"></div>
+        <div id="lista-historial" class="cards-container"></div>
       </section>
     </main>
 
@@ -222,7 +251,7 @@
       </div>
     </div>
 
-    <!-- MODAL DE CHECKLIST DE CAMPO DEL INGE -->
+    <!-- MODAL DE CHECKLIST DE CAMPO Y CIERRE DEL INGE -->
     <div id="modal-checklist" class="modal" style="display: none">
       <div class="modal-content">
         <h3 id="modal-ot-titulo">Supervisión Técnica</h3>
@@ -234,14 +263,108 @@
           rows="3"
           placeholder="Ej. Filo de navajas OK, sin rocío..."
         ></textarea>
+        <label>📐 Hectáreas Trabajadas (Para cerrar labor):</label>
+        <input
+          type="number"
+          id="inge-ha-trabajadas"
+          step="0.1"
+          placeholder="Ej. 25.0"
+          inputmode="decimal"
+        />
         <div class="modal-actions">
           <button id="btn-guardar-supervision" class="btn-primary">
-            ✅ Validar Supervisión
+            ✅ Validar Supervisión (Sigue en proceso)
+          </button>
+          <button
+            id="btn-cerrar-ot"
+            class="btn-primary"
+            style="background: var(--gold-dark)"
+          >
+            🏁 Cerrar Labor (Terminada)
           </button>
           <button id="btn-reportar-falla" class="btn-danger">
             ⚠️ Reportar Falla a Taller
           </button>
           <button id="btn-cerrar-modal" class="btn-secondary">Cerrar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL RÁPIDO: REGISTRAR CORTE O COSECHA POR TABLA -->
+    <div id="modal-corte-tabla" class="modal" style="display: none">
+      <div class="modal-content">
+        <h3 id="corte-tabla-titulo">🌾 Registrar Corte / Cosecha</h3>
+        <p id="corte-tabla-subtitulo" class="subtitle"></p>
+        <input type="hidden" id="corte-ciclo-id" />
+        <input type="hidden" id="corte-tabla-ha" />
+
+        <div
+          id="corte-historial-previo"
+          class="checklist-box"
+          style="font-size: 0.85rem"
+        ></div>
+
+        <div class="grid-2">
+          <div>
+            <label>Número de Corte</label>
+            <input
+              type="number"
+              id="corte-numero"
+              min="1"
+              value="1"
+              inputmode="numeric"
+            />
+          </div>
+          <div>
+            <label>Fecha del Corte</label>
+            <input type="date" id="corte-fecha" />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div>
+            <label>Unidad de Medida</label>
+            <select id="corte-unidad">
+              <option value="Pacas">Pacas</option>
+              <option value="Toneladas Silo">Toneladas Silo</option>
+              <option value="Toneladas Grano">Toneladas Grano</option>
+            </select>
+          </div>
+          <div>
+            <label>Cantidad Total</label>
+            <input
+              type="number"
+              id="corte-cantidad"
+              step="0.1"
+              placeholder="Ej. 450"
+              inputmode="decimal"
+            />
+          </div>
+        </div>
+
+        <label>Humedad % (Opcional)</label>
+        <input
+          type="number"
+          id="corte-humedad"
+          step="0.1"
+          placeholder="Ej. 14.5"
+          inputmode="decimal"
+        />
+
+        <label>Observaciones (Opcional)</label>
+        <input
+          type="text"
+          id="corte-obs"
+          placeholder="Ej. Paca chica 28 kg, buen color"
+        />
+
+        <div class="modal-actions">
+          <button id="btn-guardar-corte" class="btn-primary">
+            ✅ Guardar Corte / Cosecha
+          </button>
+          <button type="button" class="btn-secondary cerrar-modales">
+            Cancelar
+          </button>
         </div>
       </div>
     </div>

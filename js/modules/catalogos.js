@@ -27,6 +27,8 @@ export function inicializarCatalogos(recargarTodo) {
       document.getElementById("modal-nueva-tabla").style.display = "none";
       document.getElementById("modal-editar-tabla").style.display = "none";
       document.getElementById("modal-nuevo-imp").style.display = "none";
+      const modalCorte = document.getElementById("modal-corte-tabla");
+      if (modalCorte) modalCorte.style.display = "none";
     });
   });
 
@@ -131,6 +133,62 @@ export function inicializarCatalogos(recargarTodo) {
       document.getElementById("cat-imp-serie").value = "";
       await recargarTodo();
     });
+
+  // Guardar Registro de Corte / Cosecha
+  const btnGuardarCorte = document.getElementById("btn-guardar-corte");
+  if (btnGuardarCorte) {
+    btnGuardarCorte.addEventListener("click", async () => {
+      const id_ciclo = parseInt(
+        document.getElementById("corte-ciclo-id").value,
+        10,
+      );
+      const numero_corte = parseInt(
+        document.getElementById("corte-numero").value || 1,
+        10,
+      );
+      const fecha_corte = document.getElementById("corte-fecha").value;
+      const unidad_medida = document.getElementById("corte-unidad").value;
+      const cantidad_total = parseFloat(
+        document.getElementById("corte-cantidad").value,
+      );
+      const humedadVal = parseFloat(
+        document.getElementById("corte-humedad").value,
+      );
+      const observaciones = document.getElementById("corte-obs").value.trim();
+      const haTabla = parseFloat(
+        document.getElementById("corte-tabla-ha").value || 0,
+      );
+
+      if (!id_ciclo) return alert("Esta tabla no tiene un cultivo activo.");
+      if (isNaN(cantidad_total) || cantidad_total <= 0) {
+        return alert("Ingresa la cantidad total obtenida (pacas o toneladas).");
+      }
+
+      const { error } = await supabase.from("cosechas_cortes").insert({
+        id_ciclo,
+        numero_corte,
+        fecha_corte,
+        unidad_medida,
+        cantidad_total,
+        humedad_pct: isNaN(humedadVal) ? null : humedadVal,
+        observaciones: observaciones || null,
+        registrado_por: state.currentUser ? state.currentUser.id_usuario : null,
+      });
+
+      if (error) return alert("Error al guardar corte: " + error.message);
+
+      const rendimiento =
+        haTabla > 0
+          ? ` (${(cantidad_total / haTabla).toFixed(1)} ${unidad_medida}/ha)`
+          : "";
+      alert(
+        `✅ Corte #${numero_corte} registrado: ${cantidad_total} ${unidad_medida}${rendimiento}`,
+      );
+
+      document.getElementById("modal-corte-tabla").style.display = "none";
+      await recargarTodo();
+    });
+  }
 }
 
 export function llenarSelectoresCatalogos() {
@@ -164,17 +222,54 @@ export function renderizarTablasVisual() {
         t.ranchos && t.ranchos.nombre ? t.ranchos.nombre : t.id_rancho;
       const ciclo = (state.ciclos || []).find((c) => c.id_tabla === t.id_tabla);
       const cultivo = ciclo ? ciclo.cultivo : "Sin cultivo activo";
+      const esBarbecho = !ciclo || cultivo.toLowerCase().includes("barbecho");
+
+      // Revisar cortes previos de este ciclo
+      const cortesCiclo = ciclo
+        ? (state.cortes || [])
+            .filter((ct) => String(ct.id_ciclo) === String(ciclo.id_ciclo))
+            .sort((a, b) => new Date(b.fecha_corte) - new Date(a.fecha_corte))
+        : [];
+
+      let infoCorteHtml = "";
+      if (cortesCiclo.length > 0) {
+        const ultimo = cortesCiclo[0];
+        const diasDesdeCorte = Math.floor(
+          (new Date() - new Date(ultimo.fecha_corte + "T00:00:00")) /
+            (1000 * 60 * 60 * 24),
+        );
+        const rendHa =
+          Number(t.hectareas) > 0
+            ? (Number(ultimo.cantidad_total) / Number(t.hectareas)).toFixed(1)
+            : 0;
+        infoCorteHtml = `
+          <div style="margin-top: 5px; font-size: 0.8rem; color: #0f3d3c; background: #ccfbf1; padding: 4px 8px; border-radius: 6px; display: inline-block; font-weight: 700;">
+            🌾 Corte #${ultimo.numero_corte}: ${ultimo.cantidad_total} ${ultimo.unidad_medida} (${rendHa}/ha) · Hace ${diasDesdeCorte} día(s)
+          </div>
+        `;
+      }
 
       return `
-            <div class="card" style="display: flex; justify-content: space-between; align-items: center;">
+            <div class="card tabla-card" style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
                 <div>
                     <strong>${ranchoNombre} — ${t.nombre_tabla}</strong>
-                    <p style="margin: 4px 0; color: #1b5e20; font-weight: 600;">🌱 ${cultivo}</p>
-                    <small style="color: #666;">📐 ${t.hectareas} ha | 💧 ${t.sistema_riego}</small>
+                    <p style="margin: 4px 0; color: #0f3d3c; font-weight: 700;">🌱 ${cultivo}</p>
+                    <small style="color: #64748b; display: block;">📐 ${t.hectareas} ha | 💧 ${t.sistema_riego}</small>
+                    ${infoCorteHtml}
                 </div>
-                <button class="btn-secondary btn-edit-tabla" data-id="${t.id_tabla}" style="padding: 8px 12px;">
-                    ✏️ Editar
-                </button>
+                <div style="display: flex; flex-direction: column; gap: 6px; min-width: 98px;">
+                    <button class="btn-secondary btn-edit-tabla" data-id="${t.id_tabla}" style="padding: 7px 10px; width: 100%;">
+                        ✏️ Editar
+                    </button>
+                    ${
+                      !esBarbecho
+                        ? `
+                    <button class="btn-primary btn-corte-tabla" data-id="${t.id_tabla}" style="padding: 7px 10px; margin-top: 0; min-height: 36px; font-size: 0.82rem;">
+                        🌾 Corte
+                    </button>`
+                        : ""
+                    }
+                </div>
             </div>
         `;
     })
@@ -200,6 +295,69 @@ export function renderizarTablasVisual() {
         document.getElementById("edit-tabla-cultivo").value = ciclo.cultivo;
 
       document.getElementById("modal-editar-tabla").style.display = "flex";
+    });
+  });
+
+  cont.querySelectorAll(".btn-corte-tabla").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id_tabla = btn.dataset.id;
+      const tabla = state.tablas.find((t) => t.id_tabla === id_tabla);
+      const ciclo = state.ciclos.find((c) => c.id_tabla === id_tabla);
+      if (!tabla || !ciclo) return;
+
+      const ranchoNombre =
+        tabla.ranchos && tabla.ranchos.nombre
+          ? tabla.ranchos.nombre
+          : tabla.id_rancho;
+
+      const cortesPrevios = (state.cortes || [])
+        .filter((ct) => String(ct.id_ciclo) === String(ciclo.id_ciclo))
+        .sort((a, b) => a.numero_corte - b.numero_corte);
+
+      const siguienteCorte =
+        cortesPrevios.length > 0
+          ? Math.max(...cortesPrevios.map((c) => Number(c.numero_corte))) + 1
+          : 1;
+
+      document.getElementById("corte-ciclo-id").value = ciclo.id_ciclo;
+      document.getElementById("corte-tabla-ha").value = tabla.hectareas || 0;
+      document.getElementById("corte-tabla-titulo").textContent =
+        `🌾 ${ranchoNombre} — ${tabla.nombre_tabla}`;
+      document.getElementById("corte-tabla-subtitulo").textContent =
+        `Cultivo: ${ciclo.cultivo} · Superficie: ${tabla.hectareas} ha`;
+
+      document.getElementById("corte-numero").value = siguienteCorte;
+      document.getElementById("corte-fecha").value = new Date()
+        .toISOString()
+        .split("T")[0];
+      document.getElementById("corte-unidad").value = ciclo.cultivo
+        .toLowerCase()
+        .includes("maíz")
+        ? "Toneladas Silo"
+        : "Pacas";
+      document.getElementById("corte-cantidad").value = "";
+      document.getElementById("corte-humedad").value = "";
+      document.getElementById("corte-obs").value = "";
+
+      const histBox = document.getElementById("corte-historial-previo");
+      if (cortesPrevios.length === 0) {
+        histBox.innerHTML =
+          "<span>Sin cortes registrados aún en este ciclo.</span>";
+      } else {
+        histBox.innerHTML =
+          "<strong>Cortes previos de este ciclo:</strong>" +
+          cortesPrevios
+            .map((ct) => {
+              const rend =
+                Number(tabla.hectareas) > 0
+                  ? ` (${(Number(ct.cantidad_total) / Number(tabla.hectareas)).toFixed(1)}/ha)`
+                  : "";
+              return `<div>• Corte #${ct.numero_corte} (${ct.fecha_corte}): <strong>${ct.cantidad_total} ${ct.unidad_medida}</strong>${rend}</div>`;
+            })
+            .join("");
+      }
+
+      document.getElementById("modal-corte-tabla").style.display = "flex";
     });
   });
 }
